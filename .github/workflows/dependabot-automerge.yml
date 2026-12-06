@@ -12,7 +12,8 @@ on:
         description: >
           Also enable auto-merge for semver-major updates. Must match the same
           input of dependabot-triage.yml, which records the eligibility check
-          this workflow requires.
+          this workflow requires. The workflow_run path relies on that check
+          alone, so a mismatch with triage allow_major=true still merges major.
         type: boolean
         default: false
       required_checks:
