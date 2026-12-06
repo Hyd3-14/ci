@@ -51,7 +51,7 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
         shell: bash
         run: |
-          gh pr edit "$PR_URL" --add-label "area: dependency"
+          gh pr edit "$PR_URL" --add-label "$LABELS"
 
       - name: Label minor updates
         if: steps.metadata.outputs.update-type == 'version-update:semver-minor'
@@ -61,7 +61,7 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
         shell: bash
         run: |
-          gh pr edit "$PR_URL" --add-label "area: dependency"
+          gh pr edit "$PR_URL" --add-label "$LABELS"
 
       - name: Label patch updates
         if: steps.metadata.outputs.update-type == 'version-update:semver-patch'
@@ -71,7 +71,7 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
         shell: bash
         run: |
-          gh pr edit "$PR_URL" --add-label "area: dependency"
+          gh pr edit "$PR_URL" --add-label "$LABELS"
 
   mark-auto-merge-eligibility:
     name: Dependabot auto-merge eligibility

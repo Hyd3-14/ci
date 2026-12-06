@@ -49,7 +49,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          required='["Baseline static checks","GitHub Actions Static Checks"]'
+          required="$REQUIRED_CHECKS"
           check_runs=$(gh api "/repos/$REPO/commits/$SHA/check-runs" --jq '.check_runs')
           eligibility=$(jq -r '
             [ .[] | select(.name == "Dependabot auto-merge eligibility") ]
@@ -153,7 +153,7 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          required='["Baseline static checks","GitHub Actions Static Checks"]'
+          required="$REQUIRED_CHECKS"
           check_runs=$(gh api "/repos/$REPO/commits/$SHA/check-runs" --jq '.check_runs')
           eligibility=$(jq -r '
             [ .[] | select(.name == "Dependabot auto-merge eligibility") ]
