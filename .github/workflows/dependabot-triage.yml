@@ -7,8 +7,16 @@ name: Dependabot Triage
 on:
   workflow_call:
     inputs:
+      allow_major:
+        description: >
+          Also treat semver-major updates as eligible for guarded auto-merge.
+          Must match the same input of dependabot-automerge.yml. When true,
+          major updates get labels_minor instead of labels_major, because
+          labels_major marks updates held for human review.
+        type: boolean
+        default: false
       labels_major:
-        description: Comma-separated labels for semver-major updates
+        description: Comma-separated labels for semver-major updates held for human review
         type: string
         default: "area: dependency"
       labels_minor:
@@ -43,10 +51,10 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Label major updates for human review
+      - name: Label major updates
         if: steps.metadata.outputs.update-type == 'version-update:semver-major'
         env:
-          LABELS: ${{ inputs.labels_major }}
+          LABELS: ${{ inputs.allow_major && inputs.labels_minor || inputs.labels_major }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
         shell: bash
@@ -78,11 +86,11 @@ jobs:
     needs: triage
     if: >
       needs.triage.result == 'success' &&
-      contains(fromJSON('["version-update:semver-minor", "version-update:semver-patch"]'), needs.triage.outputs.update_type)
+      contains(fromJSON(inputs.allow_major && '["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]' || '["version-update:semver-minor", "version-update:semver-patch"]'), needs.triage.outputs.update_type)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Record eligible update check
         shell: bash
-        run: echo "Dependabot minor or patch update is eligible for guarded auto-merge."
+        run: echo "Dependabot update is eligible for guarded auto-merge."
