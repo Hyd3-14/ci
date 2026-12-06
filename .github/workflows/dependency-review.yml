@@ -1,0 +1,36 @@
+name: Dependency Review
+
+# Reusable workflow: reviews dependency changes on a pull request.
+# The job is skipped for fork PRs and for private repositories unless the
+# repository variable ENABLE_DEPENDENCY_REVIEW is set to "true" (dependency
+# review on private repositories requires GitHub Advanced Security).
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    name: Dependency Review
+    if: >
+      github.event.pull_request.head.repo.fork == false &&
+      (github.event.repository.private == false || vars.ENABLE_DEPENDENCY_REVIEW == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+
+      - name: Dependency review
+        continue-on-error: true
+        uses: actions/dependency-review-action@40c09b7dc99638e5ddb0bfd91c1673effc064d8a
+        with:
+          comment-summary-in-pr: always
+          fail-on-severity: high
