@@ -1,0 +1,63 @@
+name: PR Tree Check
+
+# Reusable workflow: checks that the file tree in a PR body matches the real diff.
+# The checker itself lives in the lean-pr skill (Hyd3-14/skills). This workflow
+# only assembles its inputs and runs it.
+
+on:
+  workflow_call:
+    inputs:
+      skills_ref:
+        description: Ref of Hyd3-14/skills to check out for the lean-pr checker
+        type: string
+        default: 3207e562243881064141924600020d17fdc076ef
+      node_version:
+        description: Node.js version used to run the checker
+        type: string
+        default: "24"
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  pr-tree:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout lean-pr skill (pinned)
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: Hyd3-14/skills
+          ref: ${{ inputs.skills_ref }}
+          path: .pr-tree-skills
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: ${{ inputs.node_version }}
+          package-manager-cache: false
+
+      - name: Collect PR body, file list, and base directories
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" > /tmp/pr-body.md
+          gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate \
+            | jq -s 'add' > /tmp/pr-files.json
+          git ls-tree -r -d --name-only "${{ github.event.pull_request.base.sha }}" \
+            | sed 's#$#/#' > /tmp/base-dirs.txt
+
+      - name: Check the PR body tree against the diff
+        run: |
+          node .pr-tree-skills/skills/lean-pr/scripts/check-pr-tree.mjs \
+            --body /tmp/pr-body.md \
+            --files /tmp/pr-files.json \
+            --base-dirs /tmp/base-dirs.txt
