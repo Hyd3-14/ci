@@ -1,13 +1,20 @@
 name: Dependabot Automerge
 
 # Reusable workflow: enables GitHub auto-merge for Dependabot minor and
-# patch updates once the triage eligibility check and the required checks
+# patch updates (and major ones when allow_major is true) once the triage eligibility check and the required checks
 # pass. Callers trigger it with pull_request_target and workflow_run; this
 # workflow never checks out or executes PR code.
 
 on:
   workflow_call:
     inputs:
+      allow_major:
+        description: >
+          Also enable auto-merge for semver-major updates. Must match the same
+          input of dependabot-triage.yml, which records the eligibility check
+          this workflow requires.
+        type: boolean
+        default: false
       required_checks:
         description: JSON array of check names that must pass before auto-merge is enabled
         type: string
@@ -40,7 +47,7 @@ jobs:
         id: checks
         if: >
           github.event.pull_request.user.login == 'dependabot[bot]' &&
-          contains(fromJSON('["version-update:semver-minor", "version-update:semver-patch"]'), steps.metadata.outputs.update-type)
+          contains(fromJSON(inputs.allow_major && '["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]' || '["version-update:semver-minor", "version-update:semver-patch"]'), steps.metadata.outputs.update-type)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -82,10 +89,10 @@ jobs:
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
-      - name: Enable auto-merge for minor and patch updates
+      - name: Enable auto-merge for eligible updates
         if: >
           github.event.pull_request.user.login == 'dependabot[bot]' &&
-          contains(fromJSON('["version-update:semver-minor", "version-update:semver-patch"]'), steps.metadata.outputs.update-type) &&
+          contains(fromJSON(inputs.allow_major && '["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]' || '["version-update:semver-minor", "version-update:semver-patch"]'), steps.metadata.outputs.update-type) &&
           steps.checks.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
