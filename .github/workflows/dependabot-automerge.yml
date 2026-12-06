@@ -60,7 +60,7 @@ jobs:
           required="$REQUIRED_CHECKS"
           check_runs=$(gh api "/repos/$REPO/commits/$SHA/check-runs" --jq '.check_runs')
           eligibility=$(jq -r '
-            [ .[] | select(.name == "Dependabot auto-merge eligibility") ]
+            [ .[] | select(.name | test("(^| / )Dependabot auto-merge eligibility$")) ]
             | sort_by(.completed_at // .started_at // .created_at)
             | if length == 0 then false
               else .[-1].status == "completed" and .[-1].conclusion == "success"
@@ -164,7 +164,7 @@ jobs:
           required="$REQUIRED_CHECKS"
           check_runs=$(gh api "/repos/$REPO/commits/$SHA/check-runs" --jq '.check_runs')
           eligibility=$(jq -r '
-            [ .[] | select(.name == "Dependabot auto-merge eligibility") ]
+            [ .[] | select(.name | test("(^| / )Dependabot auto-merge eligibility$")) ]
             | sort_by(.completed_at // .started_at // .created_at)
             | if length == 0 then false
               else .[-1].status == "completed" and .[-1].conclusion == "success"
