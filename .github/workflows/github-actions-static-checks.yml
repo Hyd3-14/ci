@@ -1,0 +1,100 @@
+name: GitHub Actions Static Checks
+
+# Reusable workflow: runs jactionlint, zizmor, and pinact over the caller's
+# workflows. Callers keep their own aggregate job named
+# "GitHub Actions Static Checks" that needs this workflow, because check
+# runs from a reusable workflow are prefixed with the caller job id and
+# would not match the exact required-check name used by branch rulesets
+# and dependabot-automerge.
+#
+# Tool versions for jactionlint and shellcheck come from the caller
+# repository's mise.toml / mise.lock, and jactionlint reads the caller's
+# .github/jactionlint.yaml. The mise, zizmor, and pinact versions below
+# are pinned here so callers do not each carry a copy.
+# Repositories that need a self-hosted runner should not use this workflow.
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  jactionlint:
+    name: jactionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install mise tools
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: 2026.9.6
+          install: true
+          cache: true
+      # Syntax/type checks (formerly actionlint) and policy checks such as
+      # permissions and timeouts (formerly ghalint), configured by the
+      # caller's .github/jactionlint.yaml.
+      - name: Run jactionlint
+        shell: bash
+        run: |
+          set -euo pipefail
+          jactionlint --shellcheck "$(command -v shellcheck)" --pyflakes '' --format github
+
+  zizmor:
+    name: zizmor
+    needs: jactionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run zizmor
+        uses: zizmorcore/zizmor-action@a818f16177a5395fc11d3c73577caabaa7119391 # v0.9.1
+        with:
+          advanced-security: false
+          collect: all
+          token: ${{ github.token }}
+          version: v1.29.0
+
+  pinact:
+    name: pinact
+    needs: jactionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download and verify pinact
+        shell: bash
+        env:
+          PINACT_VERSION: 4.1.1
+          PINACT_SHA256: d1cffebe5704b74e2e5f8a864efb9f7e54768972dc686188c008033fb1797841
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/pinact.tar.gz"
+          curl --fail --location --retry 3 --silent --show-error \
+            --output "$archive" \
+            "https://github.com/suzuki-shunsuke/pinact/releases/download/v${PINACT_VERSION}/pinact_linux_amd64.tar.gz"
+          printf '%s  %s\n' "$PINACT_SHA256" "$archive" | sha256sum --check --strict
+          tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP"
+          "$RUNNER_TEMP/pinact" --version
+      - name: Check pinned actions and version annotations
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/pinact" run --check --verify-comment
