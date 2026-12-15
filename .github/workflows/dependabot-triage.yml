@@ -36,7 +36,7 @@ jobs:
     if: >
       github.event.pull_request.user.login == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -87,7 +87,7 @@ jobs:
     if: >
       needs.triage.result == 'success' &&
       contains(fromJSON(inputs.allow_major && '["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]' || '["version-update:semver-minor", "version-update:semver-patch"]'), needs.triage.outputs.update_type)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions: {}
     steps:
