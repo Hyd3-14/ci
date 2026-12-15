@@ -17,7 +17,7 @@ jobs:
     if: >
       github.event.pull_request.head.repo.fork == false &&
       (github.event.repository.private == false || vars.ENABLE_DEPENDENCY_REVIEW == 'true')
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
