@@ -1,0 +1,97 @@
+name: PR Writing Check
+
+# Reusable workflow: checks PR title (Conventional Commits) and PR body
+# (6-heading template, non-empty sections, diff file tree, 3-column criteria
+# table, retired heading rejection). Reads event payload from
+# GITHUB_EVENT_PATH so untrusted text is never interpolated into shell commands.
+
+on:
+  workflow_call:
+    inputs:
+      check_title:
+        description: Validate PR title format (Conventional Commits with Japanese summary)
+        type: boolean
+        default: true
+      check_body:
+        description: Validate PR body against pull_request_template.md
+        type: boolean
+        default: true
+      template_path:
+        description: PR template path in the caller repository (falls back to Hyd3-14/ci default when missing)
+        type: string
+        default: .github/pull_request_template.md
+
+permissions: {}
+
+jobs:
+  check-pr-writing:
+    name: Check PR title and body
+    if: inputs.check_title || inputs.check_body
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout Hyd3-14/ci checkers
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci-writing-checkers
+          persist-credentials: false
+
+      - name: Validate PR title and body
+        env:
+          CHECK_TITLE: ${{ inputs.check_title }}
+          CHECK_BODY: ${{ inputs.check_body }}
+          TEMPLATE_PATH: ${{ inputs.template_path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          event_path = Path(os.environ["GITHUB_EVENT_PATH"])
+          event = json.loads(event_path.read_text(encoding="utf-8"))
+          pr = event.get("pull_request") or {}
+          user = pr.get("user") or {}
+          base = pr.get("base") or {}
+
+          env = os.environ.copy()
+          env["PR_TITLE"] = pr.get("title") or ""
+          env["PR_BODY"] = pr.get("body") or ""
+          env["PR_AUTHOR"] = user.get("login") or ""
+          env["PR_BASE_REF"] = base.get("ref") or ""
+
+          checkers = Path(".ci-writing-checkers/scripts")
+          failed = False
+
+          if os.environ.get("CHECK_TITLE", "true") == "true":
+              rc = subprocess.call([sys.executable, str(checkers / "check-pr-title")], env=env)
+              failed = failed or (rc != 0)
+
+          if os.environ.get("CHECK_BODY", "true") == "true":
+              template_arg = os.environ.get("TEMPLATE_PATH", ".github/pull_request_template.md")
+              template = Path(template_arg)
+              if not template.is_file():
+                  fallback = Path(".ci-writing-checkers/.github/pull_request_template.md")
+                  print(f"テンプレートが見つからないため既定テンプレートを使用します: {fallback}")
+                  template = fallback
+              rc = subprocess.call(
+                  [sys.executable, str(checkers / "check-pr-body"), "--template", str(template)],
+                  env=env,
+              )
+              failed = failed or (rc != 0)
+
+          if failed:
+              raise SystemExit(1)
+          PY

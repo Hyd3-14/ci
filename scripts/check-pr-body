@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""PR本文がpull_request_templateの書式から逸脱していないかを検査する。
+
+必須H2見出しの欠落、空セクション、未記入プレースホルダー、
+## 変更点の無印diffブロック（+ / - 行が無いファイルツリー）、
+完了条件の逆照合表の3列形式を検出する。
+bot PR（dependabot[bot]等）とproduction宛PRはスキップできる。
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+from pathlib import Path
+
+BOT_LOGINS = {
+    "dependabot[bot]",
+    "release-please[bot]",
+    "github-actions[bot]",
+    "renovate[bot]",
+    "pre-commit-ci[bot]",
+    "imgbot[bot]",
+    "bot",
+}
+SKIP_BASE_REFS = {"production"}
+RETIRED_HEADINGS = {
+    "## 画面の変更": "節ごと削除し、画像はscripts/repo-pr-screenshotsでPull Request Artifactsへ公開してください",
+}
+H2_RE = re.compile(r"^ {0,3}##(?!#)[ \t]+(.+?)[ \t]*$")
+FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+FENCE_CLOSE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
+HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+PLACEHOLDER_LINE_RE = re.compile(
+    r"^\s*(?:[-*]\s+)?(?:対象|取り消せるか|影響範囲|自動|手動|未確認):\s*$"
+)
+EMPTY_CLOSES_RE = re.compile(r"\b(?:closes|close|closed|fixes|fix|resolved)\s+#(?!\d)", re.IGNORECASE)
+BARE_PLACEHOLDER_RE = re.compile(r"^\s*(?:[-*]\s+)?(?:\.\.\.|TODO|XXX|未記入)\s*$")
+
+
+def should_skip(author: str = "", base_ref: str = "") -> bool:
+    login = (author or "").strip().lower()
+    if login in BOT_LOGINS or login.endswith("[bot]"):
+        return True
+    return (base_ref or "").strip() in SKIP_BASE_REFS
+
+
+def _scan(body: str):
+    """見出し・節・コードブロックをfenceを跨がずに抽出する。"""
+    headings: list[str] = []
+    sections: dict[str, list[str]] = {}
+    blocks: list[dict] = []
+    current: str | None = None
+    open_block: dict | None = None
+    for index, line in enumerate(body.splitlines(), start=1):
+        if open_block is not None:
+            if current is not None:
+                sections[current].append(line)
+            close = FENCE_CLOSE_RE.match(line)
+            if close and close.group(1)[0] == open_block["fence_char"] and len(close.group(1)) >= open_block["fence_len"]:
+                blocks.append(open_block)
+                open_block = None
+                continue
+            open_block["lines"].append(line)
+            continue
+        opened = FENCE_OPEN_RE.match(line)
+        if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
+            info = opened.group(2).strip()
+            lang = info.split()[0].lower() if info else ""
+            open_block = {
+                "lang": lang,
+                "section": current,
+                "start_line": index,
+                "lines": [],
+                "fence_char": opened.group(1)[0],
+                "fence_len": len(opened.group(1)),
+            }
+            if current is not None:
+                sections[current].append(line)
+            continue
+        heading = H2_RE.match(line)
+        if heading:
+            current = f"## {heading.group(1).strip()}"
+            headings.append(current)
+            sections.setdefault(current, [])
+            continue
+        if current is not None:
+            sections[current].append(line)
+    if open_block is not None:
+        blocks.append(open_block)
+    return headings, sections, blocks
+
+
+def extract_template_headings(template_text: str) -> list[str]:
+    headings, _, _ = _scan(template_text)
+    return headings
+
+
+def _strip_comments(text: str) -> str:
+    return HTML_COMMENT_RE.sub("", text)
+
+
+def _is_changes_section(section: str | None) -> bool:
+    return section is not None and re.match(r"^## 変更点(?:\s|$)", section) is not None
+
+
+def _section_problems(heading: str, lines: list[str]) -> list[str]:
+    problems = []
+    content = _strip_comments("\n".join(lines)).strip()
+    if not content:
+        return [f"{heading} の中身が空です（HTMLコメントだけでは記入したことになりません）"]
+    # コメント行だけの行は除いて見る
+    visible = []
+    for line in lines:
+        stripped_comment = HTML_COMMENT_RE.sub("", line).strip()
+        if stripped_comment:
+            visible.append(line)
+    for pos, line in enumerate(visible):
+        if EMPTY_CLOSES_RE.search(line):
+            # closes #123 のように番号があればsearch側で除外される
+            if not re.search(r"\bcloses\s+#\d+", line, re.IGNORECASE):
+                problems.append(f"{heading} に番号のないcloses参照が残っています: {line.strip()}")
+        if BARE_PLACEHOLDER_RE.match(line):
+            problems.append(f"{heading} に未記入プレースホルダーが残っています: {line.strip()}")
+    for pos, line in enumerate(visible):
+        if PLACEHOLDER_LINE_RE.match(line):
+            nxt = visible[pos + 1] if pos + 1 < len(visible) else ""
+            # 次の行がインデントされた継続行なら記入済みとみなす
+            if not re.match(r"^\s{2,}\S", nxt):
+                problems.append(f"{heading} のラベルに値が書かれていません: {line.strip()}")
+    return problems
+
+
+def _diff_problems(blocks: list[dict]) -> list[str]:
+    problems = []
+    for block in blocks:
+        if block["lang"] == "diff":
+            substantive = [
+                line for line in block["lines"]
+                if re.match(r"^[+-].*\S", line) and not re.match(r"^(?:\+\+\+|---)(?:\s|$)", line) and line.strip() not in ("-", "+")
+            ]
+            if not substantive:
+                problems.append(
+                    f"diffコードブロック（{block['start_line']}行目）に実質的な + / - の変更行がありません。"
+                    "無印diffブロック（フラットなファイル一覧など）を拒否します。新規追加行には +、削除・変更前の行には - を付けてください"
+                )
+            continue
+        if _is_changes_section(block["section"]) and block["lang"] != "mermaid":
+            if any("├──" in line or "└──" in line for line in block["lines"]):
+                label = block["lang"] or "無印"
+                problems.append(
+                    f"## 変更点 の非diffコードブロック（{block['start_line']}行目、言語: {label}）にファイル木記号（├── / └──）が含まれています。"
+                    "ファイル木は ```diff を使い + / - 行を付けてください"
+                )
+    return problems
+
+
+def _split_table_row(line: str) -> list[str]:
+    text = line.strip()
+    if text.startswith("|"):
+        text = text[1:]
+    if text.endswith("|") and not text.endswith("\\|"):
+        text = text[:-1]
+    return [cell.strip().replace("\\|", "|") for cell in text.split("|")]
+
+
+def _criteria_table_problems(lines: list[str]) -> list[str]:
+    problems = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if "|" not in line:
+            index += 1
+            continue
+        cells = _split_table_row(line)
+        if "完了条件" not in cells:
+            index += 1
+            continue
+        if cells != ["完了条件", "結果", "根拠・証跡"]:
+            problems.append(
+                f"完了条件の逆照合表は3列形式（完了条件 / 結果 / 根拠・証跡）で書いてください（実際: {' / '.join(cells)}）"
+            )
+            index += 1
+            continue
+        # 区切り行を飛ばし、以降の表行を検査する
+        index += 1
+        if index < len(lines) and re.match(r"^\s*\|?[\s:|-]+\|?\s*$", lines[index]) and "|" in lines[index]:
+            index += 1
+        row_number = 0
+        while index < len(lines) and "|" in lines[index] and lines[index].strip():
+            row = _split_table_row(lines[index])
+            row_number += 1
+            if len(row) != 3 or any(not cell for cell in row):
+                problems.append(f"完了条件の逆照合表の{row_number}行目は3列とも記入してください: {lines[index].strip()}")
+            index += 1
+    return problems
+
+
+def validate_body(body: str, template_text: str) -> list[str]:
+    required = extract_template_headings(template_text)
+    headings, sections, blocks = _scan(body)
+    problems: list[str] = []
+    for heading in required:
+        if heading not in headings:
+            problems.append(f"必須見出しが不足しています: {heading}")
+    for heading in required:
+        if heading in sections:
+            problems.extend(_section_problems(heading, sections[heading]))
+    for heading, advice in RETIRED_HEADINGS.items():
+        if heading in headings and heading not in required:
+            problems.append(f"廃止した見出しがあります: {heading}。{advice}")
+    problems.extend(_diff_problems(blocks))
+    problems.extend(_criteria_table_problems(body.splitlines()))
+    return problems
+
+
+def check(body: str, template_text: str, author: str = "", base_ref: str = "") -> dict:
+    if should_skip(author, base_ref):
+        return {"ok": True, "skipped": True, "problems": []}
+    problems = validate_body(body, template_text)
+    return {"ok": not problems, "skipped": False, "problems": problems}
+
+
+def default_template_path() -> Path:
+    return Path(__file__).resolve().parent.parent / ".github" / "pull_request_template.md"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="PR本文の書式逸脱を検査する")
+    parser.add_argument("--body-file", help="PR本文のMarkdownファイル（省略時は環境変数PR_BODY）")
+    parser.add_argument("--body", help="PR本文を直接渡す")
+    parser.add_argument("--template", default=str(default_template_path()), help="PRテンプレートのpath")
+    parser.add_argument("--author", default=os.environ.get("PR_AUTHOR", ""), help="PR作成者login（bot判定に使う）")
+    parser.add_argument("--base-ref", default=os.environ.get("PR_BASE_REF", ""), help="宛先branch（productionはスキップ）")
+    args = parser.parse_args(argv)
+
+    template_text = Path(args.template).read_text(encoding="utf-8")
+    if args.body is not None:
+        body = args.body
+    elif args.body_file:
+        body = Path(args.body_file).read_text(encoding="utf-8")
+    else:
+        body = os.environ.get("PR_BODY", "")
+    result = check(body, template_text, author=args.author, base_ref=args.base_ref)
+    if result["skipped"]:
+        print("PR本文チェックをスキップしました（bot PRまたはproduction宛PRです）。")
+        return 0
+    if not result["ok"]:
+        print("PR本文に不備があります:", file=sys.stderr)
+        for problem in result["problems"]:
+            print(f"- {problem}", file=sys.stderr)
+        print("修正方法: .github/pull_request_template.md の見出しと記入例に沿って本文を直してください。複数ファイルの変更では ## 変更点 の先頭に ```diff ファイル木（+ / - 行付き）を置いてください。", file=sys.stderr)
+        return 1
+    print("PR本文チェックに合格しました。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

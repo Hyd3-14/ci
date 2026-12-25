@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Issue本文がIssue Formの書式から逸脱していないかを検査する。
+
+.github/ISSUE_TEMPLATE/*.yml から必須label（validations.required: true）を
+読み、本文の `### label` 節の欠落・空欄・未記入プレースホルダーを検出する。
+--typeで種別（Feature / Bug / ...）を指定できる。省略時は本文の見出しから
+最も一致するFormを推定する。
+bot作成Issue（loginが [bot] で終わる等）はスキップできる。
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+from pathlib import Path
+
+BOT_LOGINS = {
+    "dependabot[bot]",
+    "release-please[bot]",
+    "github-actions[bot]",
+    "renovate[bot]",
+    "pre-commit-ci[bot]",
+    "imgbot[bot]",
+    "bot",
+}
+HEADING_RE = re.compile(r"^ {0,3}#{2,3}(?!#)[ \t]+(.+?)[ \t]*$")
+FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+FENCE_CLOSE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
+HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+EMPTY_RESPONSE = "_No response_"
+PLACEHOLDER_ONLY_RE = re.compile(
+    r"^\s*(?:[-*]\s*)?(?:\[[ xX]?\]\s*)?(?:\.\.\.|TODO|XXX|未記入)\s*$|^\s*\d+\.\s*\.\.\.\s*$"
+)
+
+
+def should_skip(author: str = "", author_type: str = "") -> bool:
+    login = (author or "").strip().lower()
+    if login in BOT_LOGINS or login.endswith("[bot]"):
+        return True
+    return (author_type or "").strip().lower() == "bot"
+
+
+def parse_issue_form(text: str) -> dict:
+    """Issue Formの `type:` とlabel / requiredを最小限のパーサで読む。"""
+    type_name = ""
+    fields: list[dict] = []
+    current: dict | None = None
+    for line in text.splitlines():
+        top = re.match(r"^type:\s*(\S.*?)\s*$", line)
+        if top and not line.startswith((" ", "\t")):
+            type_name = top.group(1).strip().strip("\"'")
+            continue
+        label = re.match(r"^\s+label:\s*(.*?)\s*$", line)
+        if label:
+            current = {"label": label.group(1).strip().strip("\"'"), "required": False}
+            fields.append(current)
+            continue
+        required = re.match(r"^\s+required:\s*(true|false)\s*$", line)
+        if required and current is not None:
+            current["required"] = required.group(1) == "true"
+    return {"type": type_name, "fields": fields}
+
+
+def load_forms(template_dir: Path) -> list[dict]:
+    forms = []
+    if not template_dir.is_dir():
+        return forms
+    for path in sorted(template_dir.glob("*.yml")):
+        if path.name == "config.yml":
+            continue
+        form = parse_issue_form(path.read_text(encoding="utf-8"))
+        if form["fields"]:
+            form["path"] = path
+            forms.append(form)
+    return forms
+
+
+def split_sections(body: str) -> dict[str, str]:
+    sections: dict[str, list[str]] = {}
+    order: list[str] = []
+    current: str | None = None
+    open_fence: tuple[str, int] | None = None
+    for line in body.splitlines():
+        if open_fence is not None:
+            if current is not None:
+                sections[current].append(line)
+            close = FENCE_CLOSE_RE.match(line)
+            if close and close.group(1)[0] == open_fence[0] and len(close.group(1)) >= open_fence[1]:
+                open_fence = None
+            continue
+        opened = FENCE_OPEN_RE.match(line)
+        if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
+            open_fence = (opened.group(1)[0], len(opened.group(1)))
+            if current is not None:
+                sections[current].append(line)
+            continue
+        heading = HEADING_RE.match(line)
+        if heading:
+            current = heading.group(1).strip()
+            if current not in sections:
+                sections[current] = []
+                order.append(current)
+            continue
+        if current is not None:
+            sections[current].append(line)
+    return {name: "\n".join(sections[name]).strip() for name in order}
+
+
+def _content_problems(label: str, content: str) -> list[str]:
+    text = HTML_COMMENT_RE.sub("", content).strip()
+    if not text or text == EMPTY_RESPONSE:
+        return [f"Issueの「{label}」が空です"]
+    lines = [line for line in text.splitlines() if line.strip()]
+    if lines and all(PLACEHOLDER_ONLY_RE.match(line) for line in lines):
+        return [f"Issueの「{label}」に未記入プレースホルダーだけが残っています"]
+    return []
+
+
+def required_labels_for(form: dict) -> list[str]:
+    return [field["label"] for field in form["fields"] if field["required"]]
+
+
+def select_form(forms: list[dict], issue_type: str, sections: dict[str, str]) -> dict | None:
+    if issue_type:
+        for form in forms:
+            if form["type"].lower() == issue_type.strip().lower():
+                return form
+    if not forms:
+        return None
+    best: dict | None = None
+    best_score = -1
+    for form in forms:
+        required = required_labels_for(form)
+        score = sum(1 for label in required if label in sections)
+        # 一致した必須label数が最多のものを推定とする。同点なら先頭を保つ。
+        if score > best_score:
+            best, best_score = form, score
+    return best
+
+
+def validate_body(body: str, forms: list[dict], issue_type: str = "") -> list[str]:
+    text = (body or "").strip()
+    if not text:
+        return ["Issue本文が空です"]
+    sections = split_sections(body)
+    form = select_form(forms, issue_type, sections)
+    problems: list[str] = []
+    if form is None:
+        if not sections:
+            problems.append("Issue本文に見出し（### label）がありません")
+        return problems
+    required = required_labels_for(form)
+    if not issue_type and required and not any(label in sections for label in required):
+        problems.append("Issue本文にIssue Formの必須見出しがありません")
+        return problems
+    for label in required:
+        if label not in sections:
+            kind = form["type"] or "Issue Form"
+            problems.append(f"{kind}の必須セクションが不足しています: {label}")
+        else:
+            problems.extend(_content_problems(label, sections[label]))
+    return problems
+
+
+def check(body: str, forms: list[dict], issue_type: str = "", author: str = "", author_type: str = "") -> dict:
+    if should_skip(author, author_type):
+        return {"ok": True, "skipped": True, "problems": []}
+    problems = validate_body(body, forms, issue_type)
+    return {"ok": not problems, "skipped": False, "problems": problems}
+
+
+def default_template_dir() -> Path:
+    return Path(__file__).resolve().parent.parent / ".github" / "ISSUE_TEMPLATE"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Issue本文の書式逸脱を検査する")
+    parser.add_argument("--body-file", help="Issue本文のMarkdownファイル（省略時は環境変数ISSUE_BODY）")
+    parser.add_argument("--body", help="Issue本文を直接渡す")
+    parser.add_argument("--type", default=os.environ.get("ISSUE_TYPE", ""), help="Issue種別（Feature / Bug / Chore / Documentation / Test / Security）")
+    parser.add_argument("--template-dir", default=str(default_template_dir()), help="Issue Formのあるディレクトリ")
+    parser.add_argument("--author", default=os.environ.get("ISSUE_AUTHOR", ""), help="Issue作成者login（bot判定に使う）")
+    parser.add_argument("--author-type", default=os.environ.get("ISSUE_AUTHOR_TYPE", ""), help="Issue作成者の種別（Botならスキップ）")
+    args = parser.parse_args(argv)
+
+    forms = load_forms(Path(args.template_dir))
+    if args.body is not None:
+        body = args.body
+    elif args.body_file:
+        body = Path(args.body_file).read_text(encoding="utf-8")
+    else:
+        body = os.environ.get("ISSUE_BODY", "")
+    result = check(body, forms, issue_type=args.type, author=args.author, author_type=args.author_type)
+    if result["skipped"]:
+        print("Issue本文チェックをスキップしました（bot作成Issueです）。")
+        return 0
+    if not result["ok"]:
+        print("Issue本文に不備があります:", file=sys.stderr)
+        for problem in result["problems"]:
+            print(f"- {problem}", file=sys.stderr)
+        print("修正方法: 対応するIssue Formの必須項目（背景・提案・完了条件など）を記入してください。scripts/repo-issue / scripts/check-issue-bodyでも事前に確認できます。", file=sys.stderr)
+        return 1
+    print("Issue本文チェックに合格しました。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
