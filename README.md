@@ -37,8 +37,8 @@ ref はタグではなく commit sha で固定する。
 | `dependabot-triage.yml` | Dependabot PR への更新種別ラベル付けと、auto-merge 可否チェックの記録。ラベルは input で差し替え可能。`allow_major: true` で major 更新も auto-merge の対象にする（既定は `false`）。このとき major 更新には `labels_major`（人のレビュー用）ではなく `labels_minor` を付ける |
 | `dependabot-automerge.yml` | 条件を満たした Dependabot の minor／patch 更新に auto-merge を有効化する。必須チェック名は input で差し替え可能。`allow_major: true` で major 更新も対象にする（既定は `false`）。triage と必ず同じ値にそろえる。実質の切替点は triage 側の eligibility check で、automerge 側は `pull_request_target` 経路だけを制御する。triage が `false` のまま automerge だけ `true` にしても major は merge されないが、triage が `true` で automerge が `false` だと、`workflow_run` 経路で major が merge される |
 | `github-actions-static-checks.yml` | jactionlint、zizmor、pinact による workflow の静的チェック。jactionlint の版と設定は呼び出し側の `mise.lock` と `.github/jactionlint.yaml` が正。集約 job「GitHub Actions Static Checks」は必須チェック名の完全一致が必要なため呼び出し側に置く。self-hosted runner 等の repo 固有の事情がある場合は使わない |
-| `pr-writing-check.yml` | PR タイトル（Conventional Commits + 日本語要約）と PR 本文（6 見出し・非空・`diff` ファイル木・3 列完了条件表・廃止した `## 画面の変更` の拒否）の検査。チェッカー本体は `scripts/check-pr-title` / `scripts/check-pr-body` を `github.workflow_sha` で checkout して実行する。`check_title` / `check_body` / `template_path` は input で差し替え可能。呼び出し側にテンプレートがなければ `Hyd3-14/ci` の既定テンプレートを使う |
-| `issue-writing-check.yml` | Issue 本文と Issue Form 必須項目の突き合わせ検査。チェッカー本体は `scripts/check-issue-body` を `github.workflow_sha` で checkout して実行する。`GITHUB_EVENT_PATH` から本文・Issue Type・ラベルを安全に読み取る。`template_dir` は input で差し替え可能で、呼び出し側に Form がなければ `Hyd3-14/ci` の既定 Form を使う |
+| `pr-writing-check.yml` | PR タイトル（Conventional Commits + 日本語要約）と PR 本文（6 見出し・非空・`diff` ファイル木・3 列完了条件表・廃止した `## 画面の変更` の拒否）の検査。チェッカー本体は `scripts/check-pr-title` / `scripts/check-pr-body` を `job.workflow_repository` / `job.workflow_sha` で checkout して実行する。`check_title` / `check_body` / `template_path` は input で差し替え可能。呼び出し側にテンプレートがなければ `Hyd3-14/ci` の既定テンプレートを使う |
+| `issue-writing-check.yml` | Issue 本文と Issue Form 必須項目の突き合わせ検査。チェッカー本体は `scripts/check-issue-body` を `job.workflow_repository` / `job.workflow_sha` で checkout して実行する。`GITHUB_EVENT_PATH` から本文・Issue Type・ラベルを安全に読み取る。`template_dir` は input で差し替え可能で、呼び出し側に Form がなければ `Hyd3-14/ci` の既定 Form を使う |
 
 ### PR / Issue Writing Check の呼び出し例
 
@@ -63,7 +63,7 @@ Issue 側（`.github/workflows/issue-writing-check.yml`）:
 name: Issue writing check
 on:
   issues:
-    types: [opened, edited, reopened, typed, untyped]
+    types: [opened, edited, reopened, typed, untyped, labeled, unlabeled]
 permissions: {}
 jobs:
   check:
