@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""PRタイトルがConventional Commits形式かを検査する。
+
+形式は `type(scope): 要約`（scope省略可、破壊的変更の `!` 許容）。
+要約は空でなく日本語を含み、末尾に (#番号) を付けない。
+bot PR（dependabot[bot]等）はスキップできる。
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+
+ALLOWED_TYPES = (
+    "feat", "fix", "docs", "test", "ci", "chore",
+    "refactor", "perf", "style", "build", "revert",
+)
+BOT_LOGINS = {
+    "dependabot[bot]",
+    "release-please[bot]",
+    "github-actions[bot]",
+    "renovate[bot]",
+    "pre-commit-ci[bot]",
+    "imgbot[bot]",
+    "bot",
+}
+TITLE_RE = re.compile(
+    r"^(?:" + "|".join(ALLOWED_TYPES) + r")(?:\([^()\s]+\))?!?:\s+(\S.*?)\s*$"
+)
+TRAILING_NUMBER_RE = re.compile(r"\(#\d+\)\s*$")
+JAPANESE_RE = re.compile(r"[぀-ゟ゠-ヿ一-鿿]")
+
+DESCRIPTION = "PRタイトルはConventional Commits形式（type(scope): 日本語の要約）で指定してください"
+
+
+def should_skip(author: str = "") -> bool:
+    login = (author or "").strip().lower()
+    return login in BOT_LOGINS or login.endswith("[bot]")
+
+
+def validate_title(title: str) -> list[str]:
+    subject = (title or "").strip()
+    if not subject:
+        return [f"{DESCRIPTION}（現在: (空)）。許可type: {', '.join(ALLOWED_TYPES)}。例: `feat(ci): PRタイトルの形式を検査する`"]
+    if TRAILING_NUMBER_RE.search(subject):
+        return [f"PRタイトルの末尾に(#番号)を付けないでください（現在: \"{subject}\"）。番号はsquash mergeのときにGitHubが付けます"]
+    match = TITLE_RE.match(subject)
+    if not match:
+        return [f"{DESCRIPTION}（現在: \"{subject}\"）。許可type: {', '.join(ALLOWED_TYPES)}。例: `feat(ci): PRタイトルの形式を検査する`"]
+    description = match.group(1).strip()
+    if not description:
+        return [f"{DESCRIPTION}（要約が空です）"]
+    if not JAPANESE_RE.search(description):
+        return [f"PRタイトルの要約（\": \" 以降）に日本語が含まれていません（現在: \"{subject}\"）。例: `feat(ci): PRタイトルの形式を検査する`"]
+    return []
+
+
+def check(title: str, author: str = "") -> dict:
+    if should_skip(author):
+        return {"ok": True, "skipped": True, "problems": []}
+    problems = validate_title(title)
+    return {"ok": not problems, "skipped": False, "problems": problems}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="PRタイトルの書式を検査する")
+    parser.add_argument("positional_title", nargs="?", help="検査するタイトル（省略時は --title か環境変数PR_TITLE）")
+    parser.add_argument("--title", help="検査するタイトル")
+    parser.add_argument("--author", default=os.environ.get("PR_AUTHOR", ""), help="PR作成者login（bot判定に使う）")
+    args = parser.parse_args(argv)
+
+    title = args.title or args.positional_title or os.environ.get("PR_TITLE", "")
+    result = check(title, author=args.author)
+    if result["skipped"]:
+        print("PRタイトルチェックをスキップしました（bot PRです）。")
+        return 0
+    if not result["ok"]:
+        print("PRタイトルに不備があります:", file=sys.stderr)
+        for problem in result["problems"]:
+            print(f"- {problem}", file=sys.stderr)
+        print("修正方法: PRのtitleをConventional Commits形式に直してください。titleだけを直せばcommitをpushしなくてもこのcheckが再実行されます。", file=sys.stderr)
+        return 1
+    print("PRタイトルチェックに合格しました。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

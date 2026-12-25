@@ -1,0 +1,88 @@
+name: Issue Writing Check
+
+# Reusable workflow: checks Issue body against Issue Forms. Reads event payload
+# from GITHUB_EVENT_PATH so untrusted text is never interpolated into shell
+# commands.
+
+on:
+  workflow_call:
+    inputs:
+      template_dir:
+        description: Issue Form directory in the caller repository (falls back to Hyd3-14/ci default when missing)
+        type: string
+        default: .github/ISSUE_TEMPLATE
+
+permissions: {}
+
+jobs:
+  check-issue-writing:
+    name: Check Issue body
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout Hyd3-14/ci checkers
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Hyd3-14/ci
+          ref: ${{ github.workflow_sha }}
+          path: .ci-writing-checkers
+          persist-credentials: false
+
+      - name: Validate Issue body
+        env:
+          TEMPLATE_DIR: ${{ inputs.template_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          event_path = Path(os.environ["GITHUB_EVENT_PATH"])
+          event = json.loads(event_path.read_text(encoding="utf-8"))
+          issue = event.get("issue") or {}
+          issue_type_obj = issue.get("type") or {}
+          user = issue.get("user") or {}
+
+          env = os.environ.copy()
+          env["ISSUE_BODY"] = issue.get("body") or ""
+          env["ISSUE_TYPE"] = issue_type_obj.get("name") or ""
+          env["ISSUE_AUTHOR"] = user.get("login") or ""
+          env["ISSUE_AUTHOR_TYPE"] = user.get("type") or ""
+
+          if not env["ISSUE_TYPE"]:
+              known_types = {"feature", "bug", "chore", "documentation", "test", "security"}
+              for lbl in issue.get("labels") or []:
+                  if isinstance(lbl, dict):
+                      name = (lbl.get("name") or "").strip()
+                      if name.lower() in known_types:
+                          env["ISSUE_TYPE"] = name
+                          break
+
+          template_dir_arg = os.environ.get("TEMPLATE_DIR", ".github/ISSUE_TEMPLATE")
+          template_dir = Path(template_dir_arg)
+          if not template_dir.is_dir() or not any(
+              p.name != "config.yml" for p in template_dir.glob("*.yml")
+          ):
+              fallback = Path(".ci-writing-checkers/.github/ISSUE_TEMPLATE")
+              print(f"Issue Formが見つからないため既定テンプレートを使用します: {fallback}")
+              template_dir = fallback
+
+          checker = Path(".ci-writing-checkers/scripts/check-issue-body")
+          raise SystemExit(
+              subprocess.call(
+                  [sys.executable, str(checker), "--template-dir", str(template_dir)],
+                  env=env,
+              )
+          )
+          PY
