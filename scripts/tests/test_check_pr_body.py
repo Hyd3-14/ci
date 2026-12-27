@@ -220,6 +220,41 @@ class CheckPrBodyTest(unittest.TestCase):
         finally:
             list_path.unlink(missing_ok=True)
 
+    def test_1ファイルPRはdiffツリーなしでも通過する(self) -> None:
+        body_without_tree = VALID_BODY.replace(f"{VALID_CHANGES}\n\n", "")
+        result = check_pr_body.check(body_without_tree, TEMPLATE, changed_files=["README.md"])
+        self.assertTrue(result["ok"], result["problems"])
+
+        result_two = check_pr_body.check(body_without_tree, TEMPLATE, changed_files=["README.md", "scripts/check-pr-body"])
+        self.assertFalse(result_two["ok"])
+        self.assertTrue(any("ファイルツリーがありません" in p for p in result_two["problems"]), result_two["problems"])
+
+    def test_Mのみ2ファイルのrepo_pr_tree出力は通過する(self) -> None:
+        m_only_tree = """```diff
+ agent-skills/
+ ├── registry.md        # +5 -5 変更。索引を更新する
+ └── skills.lock.json   # +32 -32 変更。lockを更新する
+```"""
+        body = VALID_BODY.replace(VALID_CHANGES, m_only_tree)
+        self.assertTrue(check_pr_body.check(body, TEMPLATE)["ok"])
+        result = check_pr_body.check(
+            body,
+            TEMPLATE,
+            changed_files=["agent-skills/registry.md", "agent-skills/skills.lock.json"],
+        )
+        self.assertTrue(result["ok"], result["problems"])
+
+        plain_flat = VALID_BODY.replace(
+            VALID_CHANGES,
+            "```diff\n agent-skills/\n ├── registry.md\n └── skills.lock.json\n```",
+        )
+        problems = check_pr_body.validate_body(
+            plain_flat,
+            TEMPLATE,
+            changed_files=["agent-skills/registry.md", "agent-skills/skills.lock.json"],
+        )
+        self.assertTrue(any("+ / -" in p for p in problems), problems)
+
 
 if __name__ == "__main__":
     unittest.main()

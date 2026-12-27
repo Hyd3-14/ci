@@ -136,6 +136,7 @@ def _section_problems(heading: str, lines: list[str]) -> list[str]:
 BRANCH_LINE_RE = re.compile(r"^((?:│   |    )*)(├── |└── )(.+)$")
 UNIFIED_DIFF_HEADER_RE = re.compile(r"^(?:@@ |\+\+\+ |--- )")
 TRAILING_COMMENT_RE = re.compile(r"\s+#.*$")
+TREE_COUNT_COMMENT_RE = re.compile(r"#\s*[+-]\d+(?:\s+[+-]\d+)*\b")
 
 
 def _normalize_repo_path(path: str) -> str:
@@ -221,12 +222,17 @@ def _diff_problems(blocks: list[dict], changed_files: Iterable[str] | None = Non
                 line for line in block["lines"]
                 if re.match(r"^[+-].*\S", line) and not re.match(r"^(?:\+\+\+|---)(?:\s|$)", line) and line.strip() not in ("-", "+")
             ]
-            if not substantive:
+            is_changes_tree = _is_changes_section(block["section"]) and not _is_unified_diff_block(block["lines"])
+            has_tree_counts = is_changes_tree and any(
+                ("├── " in line or "└── " in line) and TREE_COUNT_COMMENT_RE.search(line)
+                for line in block["lines"]
+            )
+            if not substantive and not has_tree_counts:
                 problems.append(
                     f"diffコードブロック（{block['start_line']}行目）に実質的な + / - の変更行がありません。"
                     "無印diffブロック（フラットなファイル一覧など）を拒否します。新規追加行には +、削除・変更前の行には - を付けてください"
                 )
-            elif _is_changes_section(block["section"]) and not _is_unified_diff_block(block["lines"]):
+            elif is_changes_tree:
                 changes_diff_blocks.append(block)
                 parsed = _parse_diff_tree(block["lines"])
                 extracted_files.update(parsed["files"])
@@ -247,12 +253,12 @@ def _diff_problems(blocks: list[dict], changed_files: Iterable[str] | None = Non
                 )
 
     if expected_files:
-        if not changes_diff_blocks:
+        if len(expected_files) >= 2 and not changes_diff_blocks:
             problems.append(
                 "## 変更点 に ```diff ファイルツリーがありません。"
                 "`repo-pr tree` の出力を ```diff ブロックで載せてください"
             )
-        else:
+        elif changes_diff_blocks:
             missing = [path for path in expected_files if path not in extracted_files]
             if missing:
                 shown = ", ".join(missing[:10])
