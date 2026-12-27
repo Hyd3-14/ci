@@ -39,6 +39,7 @@ jobs:
       - name: Checkout caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Checkout Hyd3-14/ci checkers
@@ -62,6 +63,7 @@ jobs:
           import os
           import subprocess
           import sys
+          import tempfile
           from pathlib import Path
 
           event_path = Path(os.environ["GITHUB_EVENT_PATH"])
@@ -69,6 +71,7 @@ jobs:
           pr = event.get("pull_request") or {}
           user = pr.get("user") or {}
           base = pr.get("base") or {}
+          head = pr.get("head") or {}
 
           env = os.environ.copy()
           env["PR_TITLE"] = pr.get("title") or ""
@@ -90,11 +93,39 @@ jobs:
                   fallback = Path(".ci-writing-checkers/.github/pull_request_template.md")
                   print(f"テンプレートが見つからないため既定テンプレートを使用します: {fallback}")
                   template = fallback
-              rc = subprocess.call(
-                  [sys.executable, str(checkers / "check-pr-body"), "--template", str(template)],
-                  env=env,
-              )
-              failed = failed or (rc != 0)
+              cmd = [sys.executable, str(checkers / "check-pr-body"), "--template", str(template)]
+              changed_files_path = None
+              base_sha = base.get("sha") or ""
+              head_sha = head.get("sha") or ""
+              try:
+                  if base_sha and head_sha:
+                      diff_proc = subprocess.run(
+                          ["git", "diff", "--name-only", f"{base_sha}...{head_sha}"],
+                          check=False,
+                          capture_output=True,
+                          text=True,
+                      )
+                      if diff_proc.returncode == 0:
+                          with tempfile.NamedTemporaryFile(
+                              mode="w",
+                              encoding="utf-8",
+                              suffix=".txt",
+                              delete=False,
+                          ) as tmp:
+                              tmp.write(diff_proc.stdout)
+                              changed_files_path = Path(tmp.name)
+                          cmd.extend(["--changed-files-file", str(changed_files_path)])
+                      else:
+                          print(
+                              f"警告: 変更ファイル一覧の取得に失敗したため網羅チェックを省略します: {diff_proc.stderr.strip()}"
+                          )
+                  else:
+                      print("警告: base/head SHAが取得できないため変更ファイル網羅チェックを省略します。")
+                  rc = subprocess.call(cmd, env=env)
+                  failed = failed or (rc != 0)
+              finally:
+                  if changed_files_path is not None:
+                      changed_files_path.unlink(missing_ok=True)
 
           if failed:
               raise SystemExit(1)

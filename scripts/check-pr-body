@@ -14,6 +14,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import Iterable
 
 BOT_LOGINS = {
     "dependabot[bot]",
@@ -132,8 +133,88 @@ def _section_problems(heading: str, lines: list[str]) -> list[str]:
     return problems
 
 
-def _diff_problems(blocks: list[dict]) -> list[str]:
+BRANCH_LINE_RE = re.compile(r"^((?:│   |    )*)(├── |└── )(.+)$")
+UNIFIED_DIFF_HEADER_RE = re.compile(r"^(?:@@ |\+\+\+ |--- )")
+TRAILING_COMMENT_RE = re.compile(r"\s+#.*$")
+
+
+def _normalize_repo_path(path: str) -> str:
+    cleaned = path.strip().replace("\\", "/")
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    return cleaned.strip("/")
+
+
+def _is_unified_diff_block(lines: list[str]) -> bool:
+    return any(UNIFIED_DIFF_HEADER_RE.match(line) for line in lines)
+
+
+def _parse_diff_tree(lines: list[str]) -> dict:
+    """```diff 内のファイルツリー行を解析し、復元したファイル集合と構造情報を返す。"""
+    files: set[str] = set()
+    stack: list[str] = []
+    has_box_chars = False
+    has_space_indent = False
+    has_dir_entry = False
+    entry_count = 0
+
+    for raw_line in lines:
+        if not raw_line:
+            continue
+        if raw_line[0] in (" ", "+", "-"):
+            rest = raw_line[1:]
+        else:
+            rest = raw_line
+        rest = TRAILING_COMMENT_RE.sub("", rest).rstrip()
+        if not rest.strip():
+            continue
+
+        match = BRANCH_LINE_RE.match(rest)
+        if match:
+            has_box_chars = True
+            prefix, _, label = match.groups()
+            depth = len(prefix) // 4 + 1
+            name = label.strip()
+        elif rest[0] in (" ", "\t"):
+            has_space_indent = True
+            entry_count += 1
+            continue
+        else:
+            depth = 0
+            name = rest.strip()
+
+        is_dir = name.endswith("/")
+        clean_name = name.rstrip("/")
+        if not clean_name:
+            continue
+        entry_count += 1
+        stack = stack[:depth]
+        if is_dir:
+            has_dir_entry = True
+            stack.append(clean_name)
+        else:
+            full_path = _normalize_repo_path("/".join([*stack, clean_name]))
+            if full_path:
+                files.add(full_path)
+
+    return {
+        "files": files,
+        "has_box_chars": has_box_chars,
+        "has_space_indent": has_space_indent,
+        "has_dir_entry": has_dir_entry,
+        "entry_count": entry_count,
+    }
+
+
+def _diff_problems(blocks: list[dict], changed_files: Iterable[str] | None = None) -> list[str]:
     problems = []
+    expected_files: list[str] | None = None
+    if changed_files is not None:
+        expected_files = sorted({_normalize_repo_path(p) for p in changed_files if _normalize_repo_path(p)})
+
+    changes_diff_blocks: list[dict] = []
+    extracted_files: set[str] = set()
+
     for block in blocks:
         if block["lang"] == "diff":
             substantive = [
@@ -145,6 +226,17 @@ def _diff_problems(blocks: list[dict]) -> list[str]:
                     f"diffコードブロック（{block['start_line']}行目）に実質的な + / - の変更行がありません。"
                     "無印diffブロック（フラットなファイル一覧など）を拒否します。新規追加行には +、削除・変更前の行には - を付けてください"
                 )
+            elif _is_changes_section(block["section"]) and not _is_unified_diff_block(block["lines"]):
+                changes_diff_blocks.append(block)
+                parsed = _parse_diff_tree(block["lines"])
+                extracted_files.update(parsed["files"])
+                multiple_entries = parsed["entry_count"] >= 2 or (expected_files is not None and len(expected_files) >= 2)
+                if multiple_entries and not parsed["has_box_chars"]:
+                    if parsed["has_space_indent"] or parsed["has_dir_entry"]:
+                        problems.append(
+                            f"diffコードブロック（{block['start_line']}行目）にツリー罫線（├── / └──）がありません。"
+                            "スペースのみのインデントや手書きのファイル木ではなく、`repo-pr tree` の出力を使ってください"
+                        )
             continue
         if _is_changes_section(block["section"]) and block["lang"] != "mermaid":
             if any("├──" in line or "└──" in line for line in block["lines"]):
@@ -152,6 +244,21 @@ def _diff_problems(blocks: list[dict]) -> list[str]:
                 problems.append(
                     f"## 変更点 の非diffコードブロック（{block['start_line']}行目、言語: {label}）にファイル木記号（├── / └──）が含まれています。"
                     "ファイル木は ```diff を使い + / - 行を付けてください"
+                )
+
+    if expected_files:
+        if not changes_diff_blocks:
+            problems.append(
+                "## 変更点 に ```diff ファイルツリーがありません。"
+                "`repo-pr tree` の出力を ```diff ブロックで載せてください"
+            )
+        else:
+            missing = [path for path in expected_files if path not in extracted_files]
+            if missing:
+                shown = ", ".join(missing[:10])
+                extra = f" ほか{len(missing) - 10}件" if len(missing) > 10 else ""
+                problems.append(
+                    f"## 変更点 の ```diff ファイルツリーに実変更ファイルの記載漏れがあります（ディレクトリ丸め省略不可）: {shown}{extra}"
                 )
     return problems
 
@@ -197,7 +304,11 @@ def _criteria_table_problems(lines: list[str]) -> list[str]:
     return problems
 
 
-def validate_body(body: str, template_text: str) -> list[str]:
+def validate_body(
+    body: str,
+    template_text: str,
+    changed_files: Iterable[str] | None = None,
+) -> list[str]:
     required = extract_template_headings(template_text)
     headings, sections, blocks = _scan(body)
     problems: list[str] = []
@@ -210,15 +321,21 @@ def validate_body(body: str, template_text: str) -> list[str]:
     for heading, advice in RETIRED_HEADINGS.items():
         if heading in headings and heading not in required:
             problems.append(f"廃止した見出しがあります: {heading}。{advice}")
-    problems.extend(_diff_problems(blocks))
+    problems.extend(_diff_problems(blocks, changed_files=changed_files))
     problems.extend(_criteria_table_problems(body.splitlines()))
     return problems
 
 
-def check(body: str, template_text: str, author: str = "", base_ref: str = "") -> dict:
+def check(
+    body: str,
+    template_text: str,
+    author: str = "",
+    base_ref: str = "",
+    changed_files: Iterable[str] | None = None,
+) -> dict:
     if should_skip(author, base_ref):
         return {"ok": True, "skipped": True, "problems": []}
-    problems = validate_body(body, template_text)
+    problems = validate_body(body, template_text, changed_files=changed_files)
     return {"ok": not problems, "skipped": False, "problems": problems}
 
 
@@ -233,6 +350,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--template", default=str(default_template_path()), help="PRテンプレートのpath")
     parser.add_argument("--author", default=os.environ.get("PR_AUTHOR", ""), help="PR作成者login（bot判定に使う）")
     parser.add_argument("--base-ref", default=os.environ.get("PR_BASE_REF", ""), help="宛先branch（productionはスキップ）")
+    parser.add_argument(
+        "--changed-files-file",
+        default=os.environ.get("PR_CHANGED_FILES_FILE", ""),
+        help="1行1パスの実変更ファイル一覧（指定時はdiffツリーの記載漏れを検査する）",
+    )
     args = parser.parse_args(argv)
 
     template_text = Path(args.template).read_text(encoding="utf-8")
@@ -242,7 +364,16 @@ def main(argv: list[str] | None = None) -> int:
         body = Path(args.body_file).read_text(encoding="utf-8")
     else:
         body = os.environ.get("PR_BODY", "")
-    result = check(body, template_text, author=args.author, base_ref=args.base_ref)
+    changed_files: list[str] | None = None
+    if args.changed_files_file:
+        changed_files = Path(args.changed_files_file).read_text(encoding="utf-8").splitlines()
+    result = check(
+        body,
+        template_text,
+        author=args.author,
+        base_ref=args.base_ref,
+        changed_files=changed_files,
+    )
     if result["skipped"]:
         print("PR本文チェックをスキップしました（bot PRまたはproduction宛PRです）。")
         return 0

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import os
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import load_script
 
@@ -116,6 +119,106 @@ class CheckPrBodyTest(unittest.TestCase):
 
     def test_テンプレートから必須見出しを抽出する(self) -> None:
         self.assertEqual(len(check_pr_body.extract_template_headings(TEMPLATE)), 6)
+
+    def test_repo_pr_treeの単一ファイルは通過する(self) -> None:
+        tree = """```diff
++README.md  # +12 新規。手順を追記する
+```"""
+        body = VALID_BODY.replace(VALID_CHANGES, tree)
+        self.assertTrue(check_pr_body.check(body, TEMPLATE)["ok"])
+        result = check_pr_body.check(body, TEMPLATE, changed_files=["README.md"])
+        self.assertTrue(result["ok"], result["problems"])
+
+    def test_repo_pr_treeの複数ファイルと畳み込みディレクトリと混在ステータスは通過する(self) -> None:
+        actual_tree = """```diff
+ README.md                              # +4 -1 変更。説明を足す
+ .github/
+ └── workflows/
+     └── pr-writing-check.yml           # +20 -2 変更。差分配線を追加する
+ docs/
++├── operations/
++│   └── runbook.md                     # +30 新規。運用手順を足す
+-└── a/b/c/
+-    └── old.txt                        # +0 -5 削除。旧手順を消す
+```"""
+        expected = [
+            "README.md",
+            ".github/workflows/pr-writing-check.yml",
+            "docs/operations/runbook.md",
+            "docs/a/b/c/old.txt",
+        ]
+        body = VALID_BODY.replace(VALID_CHANGES, actual_tree)
+        res_without = check_pr_body.check(body, TEMPLATE)
+        self.assertTrue(res_without["ok"], res_without["problems"])
+        res_with = check_pr_body.check(body, TEMPLATE, changed_files=expected)
+        self.assertTrue(res_with["ok"], res_with["problems"])
+
+    def test_repo_pr_treeのルート直下複数ファイルは罫線なしでも通過する(self) -> None:
+        tree = """```diff
++a.txt  # +1 新規。追加する
+-b.txt  # +0 -1 削除。消す
+```"""
+        body = VALID_BODY.replace(VALID_CHANGES, tree)
+        result = check_pr_body.check(body, TEMPLATE, changed_files=["a.txt", "b.txt"])
+        self.assertTrue(result["ok"], result["problems"])
+
+    def test_eliss163のスペースのみアドリブ木を拒否する(self) -> None:
+        adlib = """```diff
+ .github/
+-   ISSUE_TEMPLATE/      # (+0 -363) 廃止したテンプレートを削除
+-   workflows/ci.yml     # (+1 -1) ワークフローを更新
+```"""
+        body = VALID_BODY.replace(VALID_CHANGES, adlib)
+        problems_no_list = check_pr_body.validate_body(body, TEMPLATE)
+        self.assertTrue(any("ツリー罫線" in p for p in problems_no_list), problems_no_list)
+        problems_with_list = check_pr_body.validate_body(
+            body,
+            TEMPLATE,
+            changed_files=[".github/ISSUE_TEMPLATE/bug.yml", ".github/workflows/ci.yml"],
+        )
+        self.assertTrue(any("ツリー罫線" in p for p in problems_with_list), problems_with_list)
+        self.assertTrue(any("記載漏れ" in p for p in problems_with_list), problems_with_list)
+
+    def test_ディレクトリ丸め省略で実ファイル欠落を検出する(self) -> None:
+        omitted = """```diff
+ .github/
+-├── ISSUE_TEMPLATE/     # +0 -363 削除。廃止テンプレート
+ └── workflows/
+     └── ci.yml          # +1 -1 変更。更新
+```"""
+        body = VALID_BODY.replace(VALID_CHANGES, omitted)
+        # --changed-files-file 未指定時は従来通り通過
+        self.assertTrue(check_pr_body.check(body, TEMPLATE)["ok"])
+        # 指定時は実ファイルの記載漏れを検出
+        problems = check_pr_body.validate_body(
+            body,
+            TEMPLATE,
+            changed_files=[".github/ISSUE_TEMPLATE/bug.yml", ".github/workflows/ci.yml"],
+        )
+        self.assertTrue(
+            any("記載漏れ" in p and ".github/ISSUE_TEMPLATE/bug.yml" in p for p in problems),
+            problems,
+        )
+
+    def test_changed_files_fileをCLIと環境変数で渡せる(self) -> None:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".txt", delete=False) as tmp:
+            tmp.write("scripts/check-pr-body\nscripts/repo-pr\nscripts/missing.py\n")
+            list_path = Path(tmp.name)
+        try:
+            rc_cli = check_pr_body.main([
+                "--body", VALID_BODY,
+                "--template", str(REPO_ROOT / ".github" / "pull_request_template.md"),
+                "--changed-files-file", str(list_path),
+            ])
+            self.assertEqual(rc_cli, 1)
+            with mock.patch.dict(os.environ, {"PR_CHANGED_FILES_FILE": str(list_path)}):
+                rc_env = check_pr_body.main([
+                    "--body", VALID_BODY,
+                    "--template", str(REPO_ROOT / ".github" / "pull_request_template.md"),
+                ])
+            self.assertEqual(rc_env, 1)
+        finally:
+            list_path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
