@@ -20,13 +20,17 @@ on:
         description: PR template path in the caller repository (falls back to Hyd3-14/ci default when missing)
         type: string
         default: .github/pull_request_template.md
+      only_actor:
+        description: Restrict checks to PRs opened by this login (empty checks all PRs)
+        type: string
+        default: ""
 
 permissions: {}
 
 jobs:
   check-pr-writing:
     name: Check PR title and body
-    if: inputs.check_title || inputs.check_body
+    if: (inputs.check_title || inputs.check_body) && (inputs.only_actor == '' || github.event.pull_request.user.login == inputs.only_actor)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:

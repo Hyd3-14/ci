@@ -15,6 +15,10 @@ on:
         description: Node.js version used to run the checker
         type: string
         default: "24"
+      only_actor:
+        description: Restrict check to PRs opened by this login (empty checks all PRs)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -22,6 +26,7 @@ permissions:
 
 jobs:
   pr-tree:
+    if: inputs.only_actor == '' || github.event.pull_request.user.login == inputs.only_actor
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
