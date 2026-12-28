@@ -32,6 +32,7 @@
       "description": "Group npm minor and patch updates",
       "matchManagers": ["npm"],
       "matchUpdateTypes": ["minor", "patch"],
+      "matchPackageNames": ["!vite-plus"],
       "groupName": "npm"
     },
     {
