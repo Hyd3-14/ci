@@ -3,10 +3,10 @@
   "extends": [
     "config:best-practices",
     "helpers:pinGitHubActionDigests",
-    "schedule:weekly",
     ":automergePr",
     ":automergeRequireAllStatusChecks"
   ],
+  "schedule": ["* 9-12 * * 1"],
   "timezone": "Asia/Tokyo",
   "platformAutomerge": false,
   "labels": ["area: dependency"],
