@@ -32,7 +32,7 @@ class CheckPrTitleTest(unittest.TestCase):
             self.assertNotEqual(check_pr_title.validate_title(title), [], title)
 
     def test_botはスキップする(self) -> None:
-        for author in ("dependabot[bot]", "release-please[bot]", "github-actions[bot]"):
+        for author in ("dependabot[bot]", "release-please[bot]", "github-actions[bot]", "renovate[bot]", "app/renovate"):
             result = check_pr_title.check("bump lodash from 1 to 2", author=author)
             self.assertTrue(result["skipped"], author)
             self.assertTrue(result["ok"], author)

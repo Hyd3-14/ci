@@ -93,6 +93,18 @@ jobs:
       contents: read
 ```
 
+## 共有 Renovate プリセット
+
+ルートの `default.json` は、`Hyd3-14` の各リポジトリから `github>Hyd3-14/ci` で継承する Renovate の共有プリセット。リポジトリのルートに次の `renovate.json` を置くと、週次スケジュール（`Asia/Tokyo`）、公開後 7 日間の待機、エコシステム別のグルーピング、チェック通過後の自動マージを取り込める。
+
+```json
+{
+  "extends": ["github>Hyd3-14/ci"]
+}
+```
+
+`github>Hyd3-14/ci` はこのリポジトリが Public であることを前提に、ルートの `default.json` を参照する。`minor` / `patch` / `digest` は必須チェックを含む全 status check の通過後に自動マージし、`major` は別 PR に分離してレビューする。`vite-plus` は設定差分の確認が必要なため自動マージせず、workflow 内の `jdx/mise` のバージョンピン（`uses-with`）は Renovate の対象外にする。PR には `area: dependency` ラベルを付ける。
+
 ## Runner の切り替え
 
 全 workflow の `runs-on` は呼び出し側 repo の変数 `CI_RUNNER` を参照する（`vars.CI_RUNNER || 'ubuntu-latest'`）。呼び出し側で `CI_RUNNER` を設定すれば、その repo の reusable job だけが指定した runner（例: Sengi の `sengi-basic-2-ubuntu-2404`）で動き、未設定の repo は従来どおり `ubuntu-latest` で動く。`dependency-review.yml` が `ENABLE_DEPENDENCY_REVIEW` を呼び出し側の変数で読むのと同じ方式。
