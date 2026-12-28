@@ -1,0 +1,67 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:best-practices",
+    "helpers:pinGitHubActionDigests",
+    "schedule:weekly",
+    ":automergePr",
+    ":automergeRequireAllStatusChecks"
+  ],
+  "timezone": "Asia/Tokyo",
+  "platformAutomerge": false,
+  "labels": ["area: dependency"],
+  "packageRules": [
+    {
+      "description": "公開後7日間待機する。config:best-practicesのnpm向け3日ルールを上書きする。",
+      "matchPackageNames": ["*"],
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "Group GitHub Actions updates",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "github-actions"
+    },
+    {
+      "description": "Group mise updates",
+      "matchManagers": ["mise"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "mise"
+    },
+    {
+      "description": "Group npm minor and patch updates",
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchPackageNames": ["!vite-plus"],
+      "groupName": "npm"
+    },
+    {
+      "description": "Group Docker updates",
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "docker"
+    },
+    {
+      "description": "Automerge non-major updates after the 7-day release age and all status checks pass. Major updates stay in a separate reviewable PR.",
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "automerge": true
+    },
+    {
+      "description": "Keep major dependency updates in a separate PR for review",
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    },
+    {
+      "description": "vite-plusは設定差分の確認が必要なので自動マージしない",
+      "matchPackageNames": ["vite-plus"],
+      "automerge": false
+    },
+    {
+      "description": "workflow内のmiseバージョンピン（jdx/mise、uses-with）はRenovateの対象外にする。miseの更新はlockfileの再生成が必要で、バージョン文字列だけの更新ではlocked installが失敗するため、repo側のmise-upgrade-prの仕組みで扱う。jdx/mise-action自体の更新は対象に含めない。",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["jdx/mise"],
+      "matchDepTypes": ["uses-with"],
+      "enabled": false
+    }
+  ]
+}

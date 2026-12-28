@@ -110,7 +110,7 @@ class CheckPrBodyTest(unittest.TestCase):
 
     def test_botとproduction宛はスキップする(self) -> None:
         broken = "本文だけ"
-        for author in ("dependabot[bot]", "release-please[bot]", "github-actions[bot]", "renovate[bot]"):
+        for author in ("dependabot[bot]", "release-please[bot]", "github-actions[bot]", "renovate[bot]", "app/renovate"):
             result = check_pr_body.check(broken, TEMPLATE, author=author)
             self.assertTrue(result["skipped"], author)
             self.assertTrue(result["ok"], author)
