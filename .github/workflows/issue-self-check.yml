@@ -4,7 +4,7 @@ name: Issue Self Check
 
 on:
   issues:
-    types: [opened, edited, reopened, typed, untyped, labeled, unlabeled]
+    types: [opened, edited, reopened, typed, untyped]
 
 permissions: {}
 
