@@ -1,21 +1,13 @@
 name: GitHub Actions Static Checks
 
-# Reusable workflow: runs arbitre (formerly jactionlint), zizmor, and pinact in
-# parallel over the caller's workflows. Callers keep their own aggregate job
-# named "GitHub Actions Static Checks" that needs this workflow, because check
-# runs from a reusable workflow are prefixed with the caller job id and
-# would not match the exact required-check name used by branch rulesets
-# and dependabot-automerge.
+# Reusable workflow (compatibility wrapper): runs arbitre (formerly jactionlint),
+# zizmor, and pinact sequentially in a single job via the composite action at
+# actions/github-actions-static-checks.
 #
-# The arbitre job uses arbitre when the caller repository's mise.toml /
-# mise.lock installs it, and falls back to jactionlint for older callers that
-# have not migrated yet. The caller's .github/arbitre.yaml, .github/arbitre.yml,
-# .github/jactionlint.yaml, or .github/jactionlint.yml wins; when none exists,
-# Hyd3-14/ci's default .github/arbitre.yaml is checked out with
-# job.workflow_repository / job.workflow_sha and passed via --config-file.
-# The mise, zizmor, and pinact versions below are pinned here so callers do not
-# each carry a copy. Repositories that need a self-hosted runner should not use
-# this workflow.
+# New and migrating callers should call
+# Hyd3-14/ci/actions/github-actions-static-checks@<commit-sha> directly inside
+# their own "GitHub Actions Static Checks" job so no aggregate job is needed
+# (1 job / 1 billable minute instead of 2).
 
 on:
   workflow_call:
@@ -23,8 +15,8 @@ on:
 permissions: {}
 
 jobs:
-  arbitre:
-    name: arbitre
+  static-checks:
+    name: static-checks
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
@@ -34,119 +26,5 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Locate config file
-        id: config
-        shell: bash
-        run: |
-          set -euo pipefail
-          for candidate in \
-            .github/arbitre.yaml \
-            .github/arbitre.yml \
-            .github/jactionlint.yaml \
-            .github/jactionlint.yml
-          do
-            if [ -f "$candidate" ]; then
-              printf 'path=%s\nsource=caller\n' "$candidate" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-          printf 'path=%s\nsource=default\n' ".ci-defaults/.github/arbitre.yaml" >> "$GITHUB_OUTPUT"
-      - name: Checkout Hyd3-14/ci default arbitre config
-        if: steps.config.outputs.source == 'default'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci-defaults
-          persist-credentials: false
-      - name: Install mise tools
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: "2026.12.15"
-          install: true
-          cache: true
-      # Syntax/type checks (formerly actionlint) and policy checks such as
-      # permissions and timeouts (formerly ghalint), configured by the caller's
-      # config or the default .github/arbitre.yaml above.
-      - name: Run arbitre
-        shell: bash
-        env:
-          CONFIG_FILE: ${{ steps.config.outputs.path }}
-          CONFIG_SOURCE: ${{ steps.config.outputs.source }}
-        run: |
-          set -euo pipefail
-          shellcheck_path="$(command -v shellcheck)"
-          if command -v arbitre >/dev/null 2>&1; then
-            arbitre --shellcheck "$shellcheck_path" --pyflakes '' --format github --config-file "$CONFIG_FILE"
-          elif command -v jactionlint >/dev/null 2>&1; then
-            # Compatibility fallback for callers whose mise.toml still installs
-            # jactionlint instead of arbitre.
-            args=(--shellcheck "$shellcheck_path" --pyflakes '' --format github)
-            if [ "$CONFIG_SOURCE" = "caller" ]; then
-              args+=(--config-file "$CONFIG_FILE")
-            else
-              # jactionlint 2.x rejects the $schema key in the new config.
-              sanitized="$RUNNER_TEMP/arbitre-default.yaml"
-              grep -v '^[$]schema:' "$CONFIG_FILE" > "$sanitized"
-              args+=(--config-file "$sanitized")
-            fi
-            jactionlint "${args[@]}"
-          else
-            echo "arbitre も jactionlint も見つかりません。caller の mise.toml に arbitre を追加してください。" >&2
-            exit 1
-          fi
-
-  zizmor:
-    name: zizmor
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Run zizmor
-        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
-        with:
-          advanced-security: false
-          collect: all
-          token: ${{ github.token }}
-          version: v1.33.1
-
-  pinact:
-    name: pinact
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # PINACT_VERSION and PINACT_SHA256 are updated together by hand because
-      # the checksum must match the downloaded archive. renovate.json disables
-      # Renovate updates for suzuki-shunsuke/pinact (see its packageRules).
-      - name: Download and verify pinact
-        shell: bash
-        env:
-          PINACT_VERSION: 5.0.2
-          PINACT_SHA256: 7f003d8f51e984c2264d2009d430e3e0e87ae404a0e2dc2a9a277b0f731bf5b7
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/pinact.tar.gz"
-          curl --fail --location --retry 3 --silent --show-error \
-            --output "$archive" \
-            "https://github.com/suzuki-shunsuke/pinact/releases/download/v${PINACT_VERSION}/pinact_linux_amd64.tar.gz"
-          printf '%s  %s\n' "$PINACT_SHA256" "$archive" | sha256sum --check --strict
-          tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP"
-          "$RUNNER_TEMP/pinact" --version
-      - name: Check pinned actions and version annotations
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          "$RUNNER_TEMP/pinact" run --check --verify-comment
+      - name: Run GitHub Actions static checks
+        uses: $/actions/github-actions-static-checks
