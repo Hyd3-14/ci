@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/jdx/arbitre/main/schema/arbitre-config.json
+# Workflowの構文・型（旧actionlint）と権限・timeout・SHA固定などのポリシー（旧ghalint）を検査する。
+# dotfiles / repo-template / eliss の .github/jactionlint.yaml と同じ方針。
+profile: default
+rules:
+  # ghalintのjob_secretsに当たる検査。jobのenvにsecretを置くと全stepから読めるため、
+  # environmentかstepのenvで渡すようにする。defaultではpedanticのwarnなので上げる。
+  secrets-outside-env: error
+  # ghalintのworkflow_secretsに当たる検査。workflowのenvのsecretは全jobから読めてしまう。
+  workflow-secret-scope: error
+  # SHA固定したActionのversion comment。照合はCIのpinact --verify-commentが行い、ここでは有無だけを見る。
+  missing-version-comment: error

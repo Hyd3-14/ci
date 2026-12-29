@@ -28,6 +28,7 @@ jobs:
           persist-credentials: false
 
       - name: Checkout Hyd3-14/ci checkers
+        if: job.workflow_repository != github.repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ job.workflow_repository }}
@@ -38,6 +39,7 @@ jobs:
       - name: Validate Issue body
         env:
           TEMPLATE_DIR: ${{ inputs.template_dir }}
+          CHECKERS_ROOT: ${{ job.workflow_repository == github.repository && '.' || '.ci-writing-checkers' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -71,14 +73,15 @@ jobs:
 
           template_dir_arg = os.environ.get("TEMPLATE_DIR", ".github/ISSUE_TEMPLATE")
           template_dir = Path(template_dir_arg)
+          checkers_root = Path(os.environ.get("CHECKERS_ROOT", ".ci-writing-checkers"))
           if not template_dir.is_dir() or not any(
               p.name != "config.yml" for p in template_dir.glob("*.yml")
           ):
-              fallback = Path(".ci-writing-checkers/.github/ISSUE_TEMPLATE")
+              fallback = checkers_root / ".github" / "ISSUE_TEMPLATE"
               print(f"Issue Formが見つからないため既定テンプレートを使用します: {fallback}")
               template_dir = fallback
 
-          checker = Path(".ci-writing-checkers/scripts/check-issue-body")
+          checker = checkers_root / "scripts" / "check-issue-body"
           raise SystemExit(
               subprocess.call(
                   [sys.executable, str(checker), "--template-dir", str(template_dir)],

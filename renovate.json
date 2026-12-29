@@ -1,0 +1,12 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["github>Hyd3-14/ci"],
+  "packageRules": [
+    {
+      "description": "github-actions-static-checks.yml downloads pinact manually with PINACT_VERSION and PINACT_SHA256. Renovate must not bump only the version because the checksum would not match; update both together by hand.",
+      "matchManagers": ["github-actions", "regex"],
+      "matchPackageNames": ["suzuki-shunsuke/pinact"],
+      "enabled": false
+    }
+  ]
+}

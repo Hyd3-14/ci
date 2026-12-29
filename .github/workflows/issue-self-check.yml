@@ -1,0 +1,20 @@
+name: Issue Self Check
+
+# Local reusable workflow caller for issue bodies in Hyd3-14/ci itself.
+
+on:
+  issues:
+    types: [opened, edited, reopened, typed, untyped, labeled, unlabeled]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  issue-writing-check:
+    name: Issue Writing Check
+    uses: $/.github/workflows/issue-writing-check.yml
+    permissions:
+      contents: read
