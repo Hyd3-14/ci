@@ -1,0 +1,49 @@
+name: CI Self Checks
+
+# Local reusable workflow callers for Hyd3-14/ci itself. Other repositories
+# call Hyd3-14/ci workflows at a pinned commit SHA instead.
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  push:
+    branches:
+      - main
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static-checks:
+    uses: $/.github/workflows/github-actions-static-checks.yml
+    permissions:
+      contents: read
+
+  github-actions-static-checks:
+    name: GitHub Actions Static Checks
+    needs: static-checks
+    if: always()
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Aggregate static checks result
+        shell: bash
+        env:
+          STATIC_CHECKS_RESULT: ${{ needs.static-checks.result }}
+        run: |
+          set -euo pipefail
+          if [ "$STATIC_CHECKS_RESULT" != "success" ]; then
+            echo "static-checks result: $STATIC_CHECKS_RESULT" >&2
+            exit 1
+          fi
+
+  pr-writing-check:
+    name: PR Writing Check
+    if: github.event_name == 'pull_request'
+    uses: $/.github/workflows/pr-writing-check.yml
+    permissions:
+      contents: read

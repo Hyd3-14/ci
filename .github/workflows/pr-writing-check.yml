@@ -43,6 +43,7 @@ jobs:
           persist-credentials: false
 
       - name: Checkout Hyd3-14/ci checkers
+        if: job.workflow_repository != github.repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ job.workflow_repository }}
@@ -55,6 +56,7 @@ jobs:
           CHECK_TITLE: ${{ inputs.check_title }}
           CHECK_BODY: ${{ inputs.check_body }}
           TEMPLATE_PATH: ${{ inputs.template_path }}
+          CHECKERS_ROOT: ${{ job.workflow_repository == github.repository && '.' || '.ci-writing-checkers' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -79,7 +81,8 @@ jobs:
           env["PR_AUTHOR"] = user.get("login") or ""
           env["PR_BASE_REF"] = base.get("ref") or ""
 
-          checkers = Path(".ci-writing-checkers/scripts")
+          checkers_root = Path(os.environ.get("CHECKERS_ROOT", ".ci-writing-checkers"))
+          checkers = checkers_root / "scripts"
           failed = False
 
           if os.environ.get("CHECK_TITLE", "true") == "true":
@@ -90,7 +93,7 @@ jobs:
               template_arg = os.environ.get("TEMPLATE_PATH", ".github/pull_request_template.md")
               template = Path(template_arg)
               if not template.is_file():
-                  fallback = Path(".ci-writing-checkers/.github/pull_request_template.md")
+                  fallback = checkers_root / ".github" / "pull_request_template.md"
                   print(f"テンプレートが見つからないため既定テンプレートを使用します: {fallback}")
                   template = fallback
               cmd = [sys.executable, str(checkers / "check-pr-body"), "--template", str(template)]

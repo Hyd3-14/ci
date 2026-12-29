@@ -7,6 +7,14 @@ name: Dependency Review
 
 on:
   workflow_call:
+    inputs:
+      continue_on_error:
+        description: >
+          Keep the workflow green when dependency review cannot run or fails.
+          Defaults to true to preserve the existing behavior; set false to make
+          findings fail the workflow.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -24,13 +32,13 @@ jobs:
       pull-requests: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Dependency review
-        continue-on-error: true
-        uses: actions/dependency-review-action@40c09b7dc99638e5ddb0bfd91c1673effc064d8a
+        continue-on-error: ${{ inputs.continue_on_error }}
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           comment-summary-in-pr: always
           fail-on-severity: high
