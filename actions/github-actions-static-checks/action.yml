@@ -19,7 +19,7 @@ inputs:
     required: false
     default: "true"
   skip_when_unchanged:
-    description: Skip all checks on pull_request events when .github/, mise.toml, mise.lock, and action.y(a)ml are unchanged (requires checkout with fetch-depth 0)
+    description: Skip all checks on pull_request events when .github/, (.)mise.toml, mise.lock, action.y(a)ml, zizmor.y(a)ml, and (.)pinact.y(a)ml are unchanged (requires checkout with fetch-depth 0)
     required: false
     default: "false"
 
@@ -49,15 +49,15 @@ runs:
           echo "should_run=true" >> "$GITHUB_OUTPUT"
           exit 0
         fi
-        if ! changed="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}" 2>/dev/null)"; then
+        if ! changed="$(git -c core.quotePath=false diff --name-only --no-renames "${BASE_SHA}...${HEAD_SHA}" 2>/dev/null)"; then
           echo "skip_when_unchanged: git diff の取得に失敗したため全チェックを実行します（actions/checkout に fetch-depth: 0 を指定してください）。"
           echo "should_run=true" >> "$GITHUB_OUTPUT"
           exit 0
         fi
-        if grep -qE '(^\.github/|^mise\.toml$|^mise\.lock$|(^|/)action\.ya?ml$)' <<< "$changed"; then
+        if grep -qE '(^\.github/|^mise\.toml$|^\.mise\.toml$|^mise\.lock$|(^|/)action\.ya?ml$|^(\.github/)?zizmor\.ya?ml$|^(\.github/)?\.?pinact\.ya?ml$)' <<< "$changed"; then
           echo "should_run=true" >> "$GITHUB_OUTPUT"
         else
-          echo "skip_when_unchanged: 対象ファイル（.github/, mise.toml, mise.lock, action.y(a)ml）に変更がないため静的チェックをスキップします。"
+          echo "skip_when_unchanged: 対象ファイル（.github/, (.)mise.toml, mise.lock, action.y(a)ml, zizmor.y(a)ml, (.)pinact.y(a)ml）に変更がないため静的チェックをスキップします。"
           echo "should_run=false" >> "$GITHUB_OUTPUT"
         fi
 

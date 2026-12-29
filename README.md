@@ -53,7 +53,7 @@ name: GitHub Actions Static Checks
 
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize]
+    types: [opened, reopened, synchronize]
   push:
     branches:
       - main
@@ -76,7 +76,7 @@ jobs:
         uses: Hyd3-14/ci/actions/github-actions-static-checks@<commit-sha>
 ```
 
-PR で `.github/`・`mise.toml`・`mise.lock`・`action.yml` / `action.yaml` に変更がないときに 3 チェックを高速スキップし、Ruleset の必須チェックを成功終了させる場合は、`actions/checkout` に `fetch-depth: 0` を付けたうえで `skip_when_unchanged: 'true'` を指定する（浅いクローン等で差分を取得できない場合は安全側として全チェックを実行する）。
+PR で `.github/`・`mise.toml` / `.mise.toml`・`mise.lock`・`action.yml` / `action.yaml`・`zizmor.yml` / `zizmor.yaml`・`pinact.yml` / `pinact.yaml` / `.pinact.yml` / `.pinact.yaml` に変更がないときに 3 チェックを高速スキップし、Ruleset の必須チェックを成功終了させる場合は、`actions/checkout` に `fetch-depth: 0` を付けたうえで `skip_when_unchanged: 'true'` を指定する（浅いクローン等で差分を取得できない場合は安全側として全チェックを実行する）。
 
 ```yaml
     steps:
@@ -91,7 +91,7 @@ PR で `.github/`・`mise.toml`・`mise.lock`・`action.yml` / `action.yaml` に
           skip_when_unchanged: "true"
 ```
 
-既存の reusable workflow（`.github/workflows/github-actions-static-checks.yml`）も内部を 1 job（`static-checks`）へ統合して後方互換を維持しているため、呼び出し側を書き換えなくても 4 job から 2 job（呼び出し側の集約 job 込み）へ削減される。
+既存の reusable workflow（`.github/workflows/github-actions-static-checks.yml`）も内部を 1 job（`static-checks`）へ統合して後方互換を維持しているため、呼び出し側の workflow 構造を変えずに pinned SHA を更新するだけで 4 job から 2 job（呼び出し側の集約 job 込み）へ削減される。
 
 ### PR / Issue Writing Check の呼び出し例
 
