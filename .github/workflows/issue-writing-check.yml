@@ -11,12 +11,17 @@ on:
         description: Issue Form directory in the caller repository (falls back to Hyd3-14/ci default when missing)
         type: string
         default: .github/ISSUE_TEMPLATE
+      only_actor:
+        description: Restrict check to issues opened by this login (empty checks all issues)
+        type: string
+        default: ""
 
 permissions: {}
 
 jobs:
   check-issue-writing:
     name: Check Issue body
+    if: inputs.only_actor == '' || github.event.issue.user.login == inputs.only_actor
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
