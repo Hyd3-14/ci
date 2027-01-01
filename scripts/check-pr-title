@@ -41,7 +41,7 @@ def should_skip(author: str = "") -> bool:
     return login in BOT_LOGINS or login.endswith("[bot]")
 
 
-def validate_title(title: str) -> list[str]:
+def validate_title(title: str, lang: str = "ja") -> list[str]:
     subject = (title or "").strip()
     if not subject:
         return [f"{DESCRIPTION}（現在: (空)）。許可type: {', '.join(ALLOWED_TYPES)}。例: `feat(ci): PRタイトルの形式を検査する`"]
@@ -53,15 +53,15 @@ def validate_title(title: str) -> list[str]:
     description = match.group(1).strip()
     if not description:
         return [f"{DESCRIPTION}（要約が空です）"]
-    if not JAPANESE_RE.search(description):
+    if lang != "en" and not JAPANESE_RE.search(description):
         return [f"PRタイトルの要約（\": \" 以降）に日本語が含まれていません（現在: \"{subject}\"）。例: `feat(ci): PRタイトルの形式を検査する`"]
     return []
 
 
-def check(title: str, author: str = "") -> dict:
+def check(title: str, author: str = "", lang: str = "ja") -> dict:
     if should_skip(author):
         return {"ok": True, "skipped": True, "problems": []}
-    problems = validate_title(title)
+    problems = validate_title(title, lang=lang)
     return {"ok": not problems, "skipped": False, "problems": problems}
 
 
@@ -69,11 +69,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="PRタイトルの書式を検査する")
     parser.add_argument("positional_title", nargs="?", help="検査するタイトル（省略時は --title か環境変数PR_TITLE）")
     parser.add_argument("--title", help="検査するタイトル")
+    parser.add_argument("--lang", choices=("ja", "en"), default=os.environ.get("PR_TITLE_LANG", "ja"), help="タイトル言語（enなら日本語必須チェックをスキップ）")
     parser.add_argument("--author", default=os.environ.get("PR_AUTHOR", ""), help="PR作成者login（bot判定に使う）")
     args = parser.parse_args(argv)
 
     title = args.title or args.positional_title or os.environ.get("PR_TITLE", "")
-    result = check(title, author=args.author)
+    result = check(title, author=args.author, lang=args.lang)
     if result["skipped"]:
         print("PRタイトルチェックをスキップしました（bot PRです）。")
         return 0

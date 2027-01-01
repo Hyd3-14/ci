@@ -256,5 +256,44 @@ class CheckPrBodyTest(unittest.TestCase):
         self.assertTrue(any("+ / -" in p for p in problems), problems)
 
 
+    def test_英語テンプレートの正規本文と未記入を検証できる(self) -> None:
+        en_template = (REPO_ROOT / "templates" / "en" / "pull_request_template.md").read_text(encoding="utf-8")
+        valid_body = """## ELI5 (Impact on Users)
+
+Target: Developers
+
+OSS repositories can validate English PR templates automatically.
+
+## Related Issues
+
+None
+
+## Summary & Design Decisions
+
+Add English template support to check-pr-body.
+
+## Changes
+
+- Add English PR template
+
+## Verification
+
+- Automated: python3 -m unittest discover -s scripts/tests
+- Manual: None
+- Unconfirmed: None
+
+## Notes & Residual Risks
+
+Revertable: Yes
+
+Impact scope: OSS repositories using default_language: en
+"""
+        ok_res = check_pr_body.check(valid_body, en_template)
+        self.assertTrue(ok_res["ok"], ok_res["problems"])
+
+        bad_body = valid_body.replace("Target: Developers", "Target:")
+        bad_res = check_pr_body.check(bad_body, en_template)
+        self.assertFalse(bad_res["ok"])
+
 if __name__ == "__main__":
     unittest.main()

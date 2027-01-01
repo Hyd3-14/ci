@@ -1,0 +1,39 @@
+name: Feature Request
+description: Propose a new feature or improvement
+type: Feature
+body:
+  - type: textarea
+    id: background
+    attributes:
+      label: Background
+      description: Describe the problem you want to solve.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: Describe the minimal viable solution.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: Observable conditions that define completion.
+    validations:
+      required: true
+  - type: textarea
+    id: dependency_note
+    attributes:
+      label: Dependency Notes
+      description: Record native issue dependencies with GitHub Relationships or `gh --blocked-by`, and summarize why here.
+    validations:
+      required: false
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Non-goals, constraints, or related issues.
+    validations:
+      required: false
