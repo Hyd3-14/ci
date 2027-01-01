@@ -35,7 +35,7 @@ FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 FENCE_CLOSE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 PLACEHOLDER_LINE_RE = re.compile(
-    r"^\s*(?:[-*]\s+)?(?:対象|取り消せるか|影響範囲|自動|手動|未確認):\s*$"
+    r"^\s*(?:[-*]\s+)?(?:対象|取り消せるか|影響範囲|自動|手動|未確認|Target|Revertable|Impact scope|Impact|Automated|Manual|Unconfirmed):\s*$"
 )
 EMPTY_CLOSES_RE = re.compile(r"\b(?:closes|close|closed|fixes|fix|resolved)\s+#(?!\d)", re.IGNORECASE)
 BARE_PLACEHOLDER_RE = re.compile(r"^\s*(?:[-*]\s+)?(?:\.\.\.|TODO|XXX|未記入)\s*$")
@@ -104,7 +104,7 @@ def _strip_comments(text: str) -> str:
 
 
 def _is_changes_section(section: str | None) -> bool:
-    return section is not None and re.match(r"^## 変更点(?:\s|$)", section) is not None
+    return section is not None and re.match(r"^## (?:変更点|Changes)(?:\s|$)", section) is not None
 
 
 def _section_problems(heading: str, lines: list[str]) -> list[str]:

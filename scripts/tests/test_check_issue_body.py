@@ -78,5 +78,27 @@ class CheckIssueBodyTest(unittest.TestCase):
             self.assertTrue(result["ok"], kwargs)
 
 
+    def test_英語IssueFormを読み込んで検証できる(self) -> None:
+        forms = check_issue_body.load_forms(REPO_ROOT / "templates" / "en" / "ISSUE_TEMPLATE")
+        self.assertGreaterEqual(len(forms), 6)
+        valid_body = """### Background
+
+OSS repos need English issue templates.
+
+### Proposal
+
+Add templates/en/ISSUE_TEMPLATE/*.yml.
+
+### Acceptance Criteria
+
+- [ ] English feature form passes check-issue-body
+"""
+        res = check_issue_body.check(valid_body, forms, issue_type="Feature")
+        self.assertTrue(res["ok"], res["problems"])
+
+        missing_body = "### Background\n\nOnly background.\n"
+        bad = check_issue_body.check(missing_body, forms, issue_type="Feature")
+        self.assertFalse(bad["ok"])
+
 if __name__ == "__main__":
     unittest.main()
